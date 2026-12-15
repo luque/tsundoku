@@ -9,7 +9,7 @@ import { csrf } from 'hono/csrf';
 import { z } from 'zod';
 import { normalizarIsbn } from '../compartido/libros.ts';
 import { FORMATOS, LIBRO_VACIO } from '../compartido/tipos.ts';
-import type { Ajustes } from '../compartido/tipos.ts';
+import type { Ajustes, RespuestaSync } from '../compartido/tipos.ts';
 import { Almacen } from './almacen.ts';
 import { Completador } from './completador.ts';
 import type { Config } from './config.ts';
@@ -21,13 +21,19 @@ import { Portadas } from './portadas.ts';
 import { reconocer } from './reconocer.ts';
 
 const corto = z.string().max(1000);
-const urlOVacio = corto.refine((v) => !v || /^(https?:\/\/|portadas\/[\w.]+$)/i.test(v), 'La portada tiene que ser una dirección http(s).');
 const EsquemaLibro = z.object({
   titulo: corto, subtitulo: corto, autores: z.array(corto), editorial: corto, anio: corto, isbn: corto, idioma: corto,
-  temas: z.array(corto), formato: z.enum(FORMATOS), biblioteca: corto, ubicacion: corto, archivo: corto, portada: urlOVacio,
+  temas: z.array(corto), formato: z.enum(FORMATOS), biblioteca: corto, ubicacion: corto, archivo: corto, portada: corto,
   notas: z.string().max(20_000), revisar: corto.default(''),
 });
-const EsquemaBiblioteca = z.object({ nombre: corto, descripcion: corto, color: z.string().regex(/^#[0-9a-f]{6}$/i) });
+const EsquemaSync = z.object({
+  nodo: z.string().regex(/^[0-9a-z]{1,24}$/),
+  cursor: z.number().int().min(0),
+  cambios: z.array(z.object({
+    tipo: z.enum(['libro', 'biblioteca']), id: z.string().min(1).max(64), campo: z.string().min(1).max(200),
+    v: z.union([z.string().max(20_000), z.array(corto).max(100), z.boolean()]), t: z.string().max(80),
+  })).max(2000),
+});
 const EsquemaAjustes = z.object({
   claveClaude: corto, claveGoogle: corto, contrasena: corto, carpetaDigitales: corto, accesoRed: z.boolean(),
 }).partial();
@@ -96,21 +102,13 @@ export function crearApp(config: Config, carpetaWeb: string, almacen = new Almac
     return c.body(new Uint8Array(datos), 200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="libros.csv"' });
   });
 
-  api.post('/libros', async (c) => {
-    const nuevos = await almacen.alta(await cuerpo(c, z.array(EsquemaLibro).min(1).max(500)));
+  api.post('/sync', async (c) => {
+    const p = await cuerpo(c, EsquemaSync);
+    const { respuesta, nuevos, conPortada } = await almacen.sincronizar(p);
     completador.encolar(nuevos);
-    return c.json(nuevos, 201);
-  });
-  api.put('/libros/:id', async (c) => {
-    const libro = await almacen.editar(c.req.param('id'), await cuerpo(c, EsquemaLibro));
-    if (libro.portada) completador.encolar([libro], true); // Guarda una copia si viene de un catálogo.
-    return c.json(libro);
-  });
-  api.delete('/libros/:id', async (c) => { await almacen.borrar(c.req.param('id')); return c.body(null, 204); });
-  api.post('/libros/mover', async (c) => {
-    const d = await cuerpo(c, z.object({ ids: z.array(z.string()).min(1), biblioteca: corto, ubicacion: corto }));
-    await almacen.mover(d.ids, d.biblioteca, d.ubicacion);
-    return c.body(null, 204);
+    // Guarda una copia propia si la portada nueva viene de un catálogo.
+    completador.encolar(conPortada, true);
+    return c.json({ ...respuesta, completar: completador.estado() } satisfies RespuestaSync);
   });
   api.get('/libros/:id/archivo', async (c) => {
     const { archivo } = await almacen.libro(c.req.param('id'));
@@ -118,10 +116,6 @@ export function crearApp(config: Config, carpetaWeb: string, almacen = new Almac
     if (/^https?:\/\//i.test(archivo)) return c.redirect(archivo);
     return digitales.servir(config.carpetaDigitales, archivo, c.req.header('range'));
   });
-
-  api.post('/bibliotecas', async (c) => c.json(await almacen.altaBiblioteca(await cuerpo(c, EsquemaBiblioteca.partial({ color: true }))), 201));
-  api.put('/bibliotecas/:nombre', async (c) => c.json(await almacen.editarBiblioteca(c.req.param('nombre'), await cuerpo(c, EsquemaBiblioteca))));
-  api.delete('/bibliotecas/:nombre', async (c) => { await almacen.borrarBiblioteca(c.req.param('nombre')); return c.body(null, 204); });
 
   api.post('/reconocer/:modo', async (c) => {
     const modo = z.enum(['libro', 'estanteria']).safeParse(c.req.param('modo'));

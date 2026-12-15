@@ -13,7 +13,7 @@ export interface Libro {
   idioma: string;
   temas: string[];
   formato: Formato;
-  /** Nombre de la biblioteca física; vacío si es solo digital o está sin colocar. */
+  /** ID de la biblioteca física; vacío si es solo digital o está sin colocar. */
   biblioteca: string;
   /** Dónde está dentro de la biblioteca: «Salón, estante 3». */
   ubicacion: string;
@@ -39,6 +39,7 @@ export const TEMAS = [
 ] as const;
 
 export interface Biblioteca {
+  id: string;
   nombre: string;
   descripcion: string;
   color: string;
@@ -97,3 +98,34 @@ export const LIBRO_VACIO: DatosLibro = {
   titulo: '', subtitulo: '', autores: [], editorial: '', anio: '', isbn: '', idioma: '',
   temas: [], formato: 'Físico', biblioteca: '', ubicacion: '', archivo: '', portada: '', notas: '', revisar: '',
 };
+
+// Sincronización (ver docs/diseno-sync.md)
+
+export type TipoRegistro = 'libro' | 'biblioteca';
+export type Valor = string | string[] | boolean;
+
+/** Valor de un campo y marca HLC de su última escritura. En el servidor, `n` es su número de secuencia. */
+export interface Celda { v: Valor; t: string; n?: number }
+
+export interface Registro {
+  tipo: TipoRegistro;
+  id: string;
+  campos: Record<string, Celda>;
+}
+
+/** Cambio de un solo campo: la unidad que viaja entre réplicas. */
+export interface Cambio { tipo: TipoRegistro; id: string; campo: string; v: Valor; t: string }
+
+export interface Rechazo { tipo: TipoRegistro; id: string; campo: string; motivo: string; actual: Celda | null }
+
+export interface PeticionSync { nodo: string; cursor: number; cambios: Cambio[] }
+
+export interface RespuestaSync {
+  /** Nodo del servidor. Si cambia (estado borrado o restaurado), el cliente rehace su réplica. */
+  servidor: string;
+  cursor: number;
+  hayMas: boolean;
+  cambios: Cambio[];
+  rechazados: Rechazo[];
+  completar: EstadoCompletar;
+}

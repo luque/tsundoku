@@ -5,7 +5,10 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { serve } from '@hono/node-server';
 import { writeBarcode } from 'zxing-wasm/writer';
+import { Reloj } from '../compartido/hlc.ts';
+import { Replica } from '../compartido/replica.ts';
 import { LIBRO_VACIO } from '../compartido/tipos.ts';
+import type { Cambio, RespuestaSync } from '../compartido/tipos.ts';
 import { crearApp } from '../servidor/app.ts';
 import { Config } from '../servidor/config.ts';
 import { isbnsEnFoto } from '../servidor/reconocer.ts';
@@ -33,7 +36,13 @@ after(async () => { servidor.close(); await rm(dir, { recursive: true }); });
 
 const json = (metodo: string, ruta: string, d: unknown, headers = {}) =>
   fetch(base + ruta, { method: metodo, headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(d) });
-const alta = async (d: object) => (await (await json('POST', '/libros', [{ ...LIBRO_VACIO, titulo: 'T', ...d }])).json())[0];
+const reloj = new Reloj('pruebas');
+const sync = (cambios: Cambio[], cursor = 0): Promise<RespuestaSync> => json('POST', '/sync', { nodo: 'pruebas', cursor, cambios }).then((r) => r.json());
+const alta = async (d: object) => {
+  const { libros: [l], cambios } = new Replica(reloj).alta([{ ...LIBRO_VACIO, titulo: 'T', ...d }]);
+  await sync(cambios);
+  return l;
+};
 
 test('abre los digitales, también por rangos', async () => {
   const l = await alta({ formato: 'Digital', archivo: 'Novela/Año.pdf' });
@@ -84,9 +93,21 @@ test('con contraseña, desde fuera hay que darla', async () => {
   config.guardar({ contrasena: '' });
 });
 
-test('rechaza datos con forma incorrecta', async () => {
-  assert.equal((await json('POST', '/libros', [{ titulo: 'x' }])).status, 400);
-  assert.equal((await json('POST', '/libros', [{ ...LIBRO_VACIO, titulo: 'x', portada: 'javascript:alert(1)' }])).status, 400);
+test('sync: devuelve lo nuevo desde el cursor y rechaza lo que no vale', async () => {
+  const todo = await sync([]);
+  const l = await alta({ titulo: 'Nuevo' });
+  const r = await sync([{ tipo: 'libro', id: l.id, campo: 'portada', v: 'javascript:alert(1)', t: reloj.marcar() }], todo.cursor);
+  assert.ok(r.cambios.some((c) => c.id === l.id && c.campo === 'titulo' && c.v === 'Nuevo'));
+  assert.ok(r.cambios.every((c) => c.id === l.id));
+  assert.match(r.rechazados[0].motivo, /portada/);
+  assert.ok(r.servidor);
+  assert.equal(typeof r.completar.pendientes, 'number');
+});
+
+test('rechaza peticiones con forma incorrecta', async () => {
+  assert.equal((await json('POST', '/sync', { nodo: 'x', cursor: -1, cambios: [] })).status, 400);
+  assert.equal((await json('POST', '/sync', { nodo: 'x', cursor: 0, cambios: [{ tipo: 'otro', id: '1', campo: 'titulo', v: 'x', t: '' }] })).status, 400);
+  assert.equal((await json('POST', '/libros', [{ ...LIBRO_VACIO, titulo: 'x' }])).status, 404);
 });
 
 test('lee el ISBN de un código de barras', async () => {
