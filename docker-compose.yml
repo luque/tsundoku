@@ -1,0 +1,32 @@
+# Servidor siempre encendido, en un Linux o en el NAS. Los valores se ponen en .env (ver .env.ejemplo).
+services:
+  tsundoku:
+    build:
+      context: .
+      network: host
+    image: tsundoku
+    restart: unless-stopped
+    # Usa la red del equipo: así sale a Internet aunque Docker no gestione iptables, Tailscale llega
+    # por localhost y la aplicación de escritorio de este equipo reconoce el servidor como propio.
+    network_mode: host
+    user: "${TSUNDOKU_UID:?ejecuta antes los pasos del README}:${TSUNDOKU_GID:?ejecuta antes los pasos del README}"
+    environment:
+      TSUNDOKU_DATOS: "${TSUNDOKU_DATOS:?ejecuta antes los pasos del README}"
+      TSUNDOKU_PUERTO: "${TSUNDOKU_PUERTO:-4321}"
+      # Vacías: se usa lo que se ponga en Ajustes. Por defecto solo responde a este equipo.
+      TSUNDOKU_HOST: "${TSUNDOKU_HOST:-}"
+      TSUNDOKU_CONTRASENA: "${TSUNDOKU_CONTRASENA:-}"
+      TSUNDOKU_DIRECCION: "${TSUNDOKU_DIRECCION:-}"
+      TSUNDOKU_DIGITALES: ""
+      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
+      GOOGLE_BOOKS_API_KEY: "${GOOGLE_BOOKS_API_KEY:-}"
+    volumes:
+      # Misma ruta dentro y fuera, para que las que muestra Ajustes sean las de verdad.
+      - type: bind
+        source: "${TSUNDOKU_DATOS}"
+        target: "${TSUNDOKU_DATOS}"
+        bind:
+          # Si la carpeta no existe, mejor un error claro: Docker la crearía como root y no se podría escribir.
+          create_host_path: false
+      # Carpeta de digitales fuera de la de datos: descomenta, pon su ruta en .env y elígela en Ajustes.
+      # - "${CARPETA_DIGITALES}:${CARPETA_DIGITALES}"

@@ -1,0 +1,71 @@
+{
+  "name": "tsundoku",
+  "productName": "Tsundoku",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Gestor de bibliotecas personales con persistencia en CSV",
+  "author": "Tsundoku",
+  "main": "escritorio/main.js",
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.19.0",
+    "@hono/node-server": "^2.1.11",
+    "csv-parse": "^7.0.3",
+    "csv-stringify": "^6.9.0",
+    "hono": "^5.0.1",
+    "zod": "^4.6.7",
+    "zxing-wasm": "^3.1.8"
+  },
+  "devDependencies": {
+    "@fontsource-variable/archivo": "^5.3.1",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
+  },
+  "scripts": {
+    "build": "vite build && esbuild servidor/index.ts servidor/iniciar.ts --bundle --platform=node --format=esm --packages=external --outdir=dist/tmp --log-level=warning && node -e \"const f=require('fs');f.renameSync('dist/tmp/index.js','dist/index.js');f.renameSync('dist/tmp/iniciar.js','dist/servidor.js');f.rmdirSync('dist/tmp')\"",
+    "start": "node dist/index.js",
+    "dev": "node --watch servidor/index.ts & vite",
+    "test": "tsc --noEmit && node --test pruebas/*.test.ts",
+    "escritorio": "npm run build && electron .",
+    "empaquetar": "npm run build && electron-builder"
+  },
+  "build": {
+    "appId": "local.tsundoku",
+    "directories": {
+      "output": "instaladores"
+    },
+    "files": [
+      "dist/**",
+      "escritorio/**",
+      "package.json"
+    ],
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "category": "Office",
+      "icon": "dist/web/icono-512.png"
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "category": "public.app-category.books",
+      "icon": "dist/web/icono-512.png"
+    },
+    "npmRebuild": false,
+    "publish": null
+  }
+}
