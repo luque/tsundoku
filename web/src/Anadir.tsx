@@ -2,8 +2,11 @@ import { useEffect, useState } from 'react';
 import { mismoLibro, normalizarIsbn } from '../../compartido/libros.ts';
 import { LIBRO_VACIO } from '../../compartido/tipos.ts';
 import type { ArchivoDigital, Candidato, DatosLibro } from '../../compartido/tipos.ts';
-import { api, prepararFoto } from './api.ts';
+import { api, ErrorConexion, prepararFoto } from './api.ts';
+import { isbnsEnFoto } from './codigos.ts';
 import { useCatalogo } from './contexto.ts';
+import { datos } from './datos.ts';
+import type { Intencion } from './datos.ts';
 import { Formulario } from './Formulario.tsx';
 import { Campo, SelectorBiblioteca } from './piezas.tsx';
 
@@ -42,19 +45,33 @@ function Espera({ texto }: { texto: string }) {
   return <p className="espera" role="status">{texto}<span aria-hidden="true"> {s} s</span></p>;
 }
 
-/** Última biblioteca usada: al catalogar se suele estar un buen rato en la misma. */
+/** Última biblioteca usada (su ID): al catalogar se suele estar un buen rato en la misma. */
 function useDestino() {
   const { bibliotecas } = useCatalogo();
   const [b, setB] = useState(() => localStorage.getItem('biblioteca') ?? '');
-  const biblioteca = bibliotecas.some((x) => x.nombre === b) ? b : '';
+  const biblioteca = bibliotecas.some((x) => x.id === b) ? b : '';
   return [biblioteca, (x: string) => { localStorage.setItem('biblioteca', x); setB(x); }] as const;
 }
+
+const nombreDe = (bibliotecas: { id: string; nombre: string }[], id: string) => bibliotecas.find((b) => b.id === id)?.nombre ?? '';
+
+/** Fotos e ISBN guardados sin conexión, de los tipos pedidos. */
+function useIntenciones(tipos: Intencion['tipo'][]) {
+  const { estado } = useCatalogo();
+  const [lista, setLista] = useState<Intencion[]>([]);
+  const clave = tipos.join();
+  useEffect(() => { datos.intenciones().then((l) => setLista(l.filter((i) => tipos.includes(i.tipo))), () => {}); }, [estado.intenciones, clave]);
+  return lista;
+}
+
+const ahora = () => new Date().toISOString();
 
 interface Propuesta { clave: number; elegido: boolean; datos: Candidato }
 let siguiente = 0;
 
 function Estanteria() {
-  const { libros, intentar, recargar, avisar, seguir } = useCatalogo();
+  const { libros, bibliotecas, intentar, avisar, seguir, estado } = useCatalogo();
+  const guardadas = useIntenciones(['estanteria']);
   const [biblioteca, setBiblioteca] = useDestino();
   const [ubicacion, setUbicacion] = useState('');
   const [progreso, setProgreso] = useState('');
@@ -64,14 +81,23 @@ function Estanteria() {
   const [propuestas, setPropuestas] = useState<Propuesta[]>([]);
   const yaEsta = (c: Candidato) => c.titulo && libros.find((l) => mismoLibro(l, c));
 
-  const analizar = async (archivos: File[]) => {
+  const analizar = async (fuentes: { archivo?: File; guardada?: Intencion }[]) => {
     setAvisos([]);
-    for (const [i, archivo] of archivos.entries()) {
-      setProgreso(archivos.length > 1 ? `Leyendo los lomos de la foto ${i + 1} de ${archivos.length}…` : 'Leyendo los lomos…');
+    for (const [i, { archivo, guardada }] of fuentes.entries()) {
+      setProgreso(fuentes.length > 1 ? `Leyendo los lomos de la foto ${i + 1} de ${fuentes.length}…` : 'Leyendo los lomos…');
       await intentar(async () => {
-        const foto = await prepararFoto(archivo);
+        const foto = guardada?.foto ?? await prepararFoto(archivo!);
+        let r;
+        try {
+          r = await api.reconocer('estanteria', foto);
+        } catch (e) {
+          if (!(e instanceof ErrorConexion) || guardada) throw e;
+          await datos.guardarIntencion({ tipo: 'estanteria', foto, fecha: ahora() });
+          setAvisos((a) => [...a, 'Sin conexión: la foto se ha guardado en este dispositivo para leerla cuando vuelva la conexión.']);
+          return;
+        }
+        if (guardada) await datos.borrarIntencion(guardada.id!);
         setFotos((f) => [...f, URL.createObjectURL(foto)]);
-        const r = await api.reconocer('estanteria', foto);
         // Dos fotos seguidas de un estante suelen solaparse: lo repetido llega desmarcado.
         setPropuestas((p) => [...p, ...r.candidatos.map((datos) => ({
           clave: siguiente++, datos, elegido: datos.confianza !== 'baja' && !yaEsta(datos) && !p.some((x) => mismoLibro(x.datos as DatosLibro, datos)),
@@ -90,9 +116,8 @@ function Estanteria() {
     await intentar(async () => {
       const nuevos = await api.alta(elegidos.map((p) => aDatos(p.datos, { biblioteca, ubicacion })));
       vaciar();
-      await recargar();
       seguir();
-      avisar(`${nuevos.length === 1 ? '1 libro añadido' : `${nuevos.length} libros añadidos`}${biblioteca ? ` a ${biblioteca}` : ''}`);
+      avisar(`${nuevos.length === 1 ? '1 libro añadido' : `${nuevos.length} libros añadidos`}${biblioteca ? ` a ${nombreDe(bibliotecas, biblioteca)}` : ''}`);
     });
     setGuardando(false);
   };
@@ -104,7 +129,10 @@ function Estanteria() {
         <Campo etiqueta="Biblioteca"><SelectorBiblioteca valor={biblioteca} alCambiar={setBiblioteca} /></Campo>
         <Campo etiqueta="Ubicación"><input placeholder="Salón, estante 3" value={ubicacion} onChange={(e) => setUbicacion(e.target.value)} /></Campo>
       </div>
-      <BotonFoto varias texto={propuestas.length ? 'Añadir otra foto' : 'Hacer o elegir fotos'} ocupado={!!progreso || guardando} alElegir={analizar} />
+      <BotonFoto varias texto={propuestas.length ? 'Añadir otra foto' : 'Hacer o elegir fotos'} ocupado={!!progreso || guardando} alElegir={(f) => analizar(f.map((archivo) => ({ archivo })))} />
+      {guardadas.length > 0 && <p className="nota">{guardadas.length === 1 ? 'Hay 1 foto guardada' : `Hay ${guardadas.length} fotos guardadas`} sin conexión.{' '}
+        <button className="suave" disabled={!!progreso || guardando || !estado.conectado} onClick={() => analizar(guardadas.map((guardada) => ({ guardada })))}>
+          {estado.conectado ? 'Leerlas ahora' : 'Se podrán leer al volver la conexión'}</button></p>}
       {progreso && <Espera key={progreso} texto={progreso} />}
       {avisos.map((a, i) => <p className="nota" key={i}>{a}</p>)}
       {fotos.length > 0 && <div className="fotos">{fotos.map((f) => <a key={f} href={f} target="_blank" rel="noreferrer"><img src={f} alt="Foto de la estantería" /></a>)}</div>}
@@ -117,7 +145,7 @@ function Estanteria() {
                 <input type="checkbox" checked={p.elegido} aria-label={`Añadir ${p.datos.titulo}`} onChange={(e) => setPropuestas((x) => x.map((y) => (y.clave === p.clave ? { ...y, elegido: e.target.checked } : y)))} />
                 <input aria-label="Título" value={p.datos.titulo} onChange={(e) => cambiar(p.clave, { titulo: e.target.value })} />
                 <input aria-label="Autores" placeholder="Autor" value={p.datos.autores.join('; ')} onChange={(e) => cambiar(p.clave, { autores: e.target.value.split('; ') })} />
-                {igual ? <small>Ya lo tienes{igual.biblioteca ? ` en ${igual.biblioteca}` : ''}</small>
+                {igual ? <small>Ya lo tienes{igual.biblioteca ? ` en ${nombreDe(bibliotecas, igual.biblioteca)}` : ''}</small>
                   : p.datos.confianza !== 'alta' ? <small>{p.datos.confianza === 'baja' ? 'Lectura dudosa' : 'Conviene revisarlo'}</small> : null}
               </li>
             );
@@ -133,7 +161,8 @@ function Estanteria() {
 }
 
 function UnLibro() {
-  const { intentar, recargar, avisar, seguir } = useCatalogo();
+  const { intentar, avisar, seguir, estado } = useCatalogo();
+  const guardados = useIntenciones(['libro', 'isbn']);
   const [biblioteca, setBiblioteca] = useDestino();
   const [isbn, setIsbn] = useState('');
   const [ocupado, setOcupado] = useState('');
@@ -147,17 +176,60 @@ function UnLibro() {
     setAviso('');
     setOcupado('Buscando el código de barras o leyendo la portada…');
     await intentar(async () => {
-      const r = await api.reconocer('libro', await prepararFoto(archivo));
+      const foto = await prepararFoto(archivo);
+      let r;
+      try {
+        r = await api.reconocer('libro', foto);
+      } catch (e) {
+        if (!(e instanceof ErrorConexion)) throw e;
+        // Sin conexión: el código de barras se lee aquí y los datos se buscan después.
+        const isbns = await isbnsEnFoto(foto).catch((e) => { console.warn('No se ha podido leer el código de barras', e); return []; });
+        if (isbns.length) {
+          for (const isbn of isbns) await datos.guardarIntencion({ tipo: 'isbn', isbn, fecha: ahora() });
+          setAviso(`Sin conexión. Se ha leído el ISBN ${isbns.join(', ')} y se ha guardado: sus datos se buscarán cuando vuelva la conexión.`);
+        } else {
+          await datos.guardarIntencion({ tipo: 'libro', foto, fecha: ahora() });
+          setAviso('Sin conexión y sin un código de barras legible: la foto se ha guardado para leerla cuando vuelva la conexión.');
+        }
+        return;
+      }
       cargar(r.candidatos);
       setAviso(r.aviso ?? (r.candidatos.length ? '' : 'No se ha reconocido el libro. Prueba con otra foto o escribe los datos.'));
     });
+    setOcupado('');
+  };
+  /** Busca los datos de lo guardado sin conexión y lo pone en cola para revisarlo. */
+  const buscarGuardados = async () => {
+    setAviso('');
+    setOcupado('Buscando los libros guardados…');
+    const encontrados: Candidato[] = [];
+    for (const g of guardados) {
+      await intentar(async () => {
+        if (g.tipo === 'isbn') {
+          const r = await api.porIsbn(g.isbn!);
+          encontrados.push(...(r.length ? r : [{ titulo: '', autores: [], isbn: g.isbn! }]));
+        } else encontrados.push(...(await api.reconocer('libro', g.foto!)).candidatos);
+        await datos.borrarIntencion(g.id!);
+      });
+    }
+    if (encontrados.length) cargar([...pendientes, ...encontrados]);
     setOcupado('');
   };
   const conIsbn = async () => {
     setAviso('');
     setOcupado('Buscando el ISBN…');
     await intentar(async () => {
-      const r = await api.porIsbn(isbn);
+      let r;
+      try {
+        r = await api.porIsbn(isbn);
+      } catch (e) {
+        const valido = normalizarIsbn(isbn);
+        if (!(e instanceof ErrorConexion) || !valido) throw e;
+        await datos.guardarIntencion({ tipo: 'isbn', isbn: valido, fecha: ahora() });
+        setAviso('Sin conexión: el ISBN se ha guardado y sus datos se buscarán cuando vuelva la conexión.');
+        setIsbn('');
+        return;
+      }
       cargar(r.length ? r : [{ titulo: '', autores: [], isbn: normalizarIsbn(isbn) ?? isbn }]);
       if (!r.length) setAviso('Ningún catálogo conoce ese ISBN. Completa los datos o haz una foto de la portada.');
       setIsbn('');
@@ -177,12 +249,14 @@ function UnLibro() {
       </div>
       {ocupado && <Espera key={ocupado} texto={ocupado} />}
       {aviso && <p className="nota">{aviso}</p>}
+      {guardados.length > 0 && <p className="nota">{guardados.length === 1 ? 'Hay 1 libro guardado' : `Hay ${guardados.length} libros guardados`} sin conexión, pendientes de buscar sus datos.{' '}
+        <button className="suave" disabled={!!ocupado || !estado.conectado} onClick={buscarGuardados}>
+          {estado.conectado ? 'Buscarlos ahora' : 'Se podrán buscar al volver la conexión'}</button></p>}
       {pendientes.length > 1 && <p className="nota">La foto tiene {pendientes.length} libros. Guarda este y aparecerá el siguiente.</p>}
       <Formulario key={turno} inicial={aDatos(pendientes[0] ?? { titulo: '', autores: [] }, { biblioteca })} textoGuardar="Añadir libro"
         guardar={async (d) => {
           await api.alta([d]);
           setBiblioteca(d.formato === 'Digital' ? biblioteca : d.biblioteca);
-          await recargar();
           seguir();
           avisar(`«${d.titulo}» añadido`);
           setAviso('');
@@ -224,7 +298,9 @@ function Digitales() {
       for (let i = 0; i < elegidos.length; i += 500) {
         await api.alta(elegidos.slice(i, i + 500).map((a) => aDatos(a.datos, { formato: 'Digital', archivo: a.ruta })));
       }
-      await Promise.all([recargar(), cargar()]);
+      // La lista de archivos sin catalogar la calcula el servidor: antes tiene que recibir las altas.
+      await recargar();
+      await cargar();
       seguir();
       avisar(elegidos.length === 1 ? '1 libro digital añadido' : `${elegidos.length} libros digitales añadidos`);
     });

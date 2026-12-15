@@ -51,12 +51,12 @@ export function agrupar(libros: Libro[], bibliotecas: Biblioteca[], biblioteca: 
   for (const l of libros) {
     const [clave, nombre, color] = biblioteca
       ? [l.ubicacion || '￿', l.ubicacion || 'Sin ubicación']
-      : l.biblioteca ? [l.biblioteca, l.biblioteca, bibliotecas.find((b) => b.nombre === l.biblioteca)?.color]
+      : l.biblioteca ? [l.biblioteca, bibliotecas.find((b) => b.id === l.biblioteca)?.nombre ?? '', bibliotecas.find((b) => b.id === l.biblioteca)?.color]
         : l.formato === 'Digital' ? ['￿1', 'Solo digitales'] : ['￿2', 'Sin colocar'];
     if (!grupos.has(clave)) grupos.set(clave, { clave, nombre, color, libros: [] });
     grupos.get(clave)!.libros.push(l);
   }
-  const orden = biblioteca ? [] : bibliotecas.map((b) => b.nombre);
+  const orden = biblioteca ? [] : bibliotecas.map((b) => b.id);
   const pos = (k: string) => { const i = orden.indexOf(k); return i < 0 ? Infinity : i; };
   return [...grupos.values()].sort((a, b) => pos(a.clave) - pos(b.clave) || cotejo.compare(a.clave, b.clave));
 }
@@ -111,7 +111,7 @@ function Balda({ balda, bibliotecas, marcados, marcar }: { balda: Balda; bibliot
       <div className="mueble">
         <ul ref={fila} className="hilera" onScroll={medir}>
           {balda.libros.map((l) => (
-            <Tomo key={l.id} libro={l} color={bibliotecas.find((b) => b.nombre === l.biblioteca)?.color ?? 'transparent'}
+            <Tomo key={l.id} libro={l} color={bibliotecas.find((b) => b.id === l.biblioteca)?.color ?? 'transparent'}
               marcado={marcados?.has(l.id)} alMarcar={marcados ? () => marcar(l.id) : undefined} />
           ))}
         </ul>
