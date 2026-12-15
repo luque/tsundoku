@@ -3,6 +3,7 @@
 // Uso: npm run e2e (compila antes). Necesita pantalla; las ventanas no se muestran.
 import { app, BrowserWindow, session } from 'electron';
 import { spawn } from 'node:child_process';
+import { createServer, request } from 'node:http';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -45,11 +46,11 @@ if (!window.__avisos) {
 window.__titulos = () => [...document.querySelectorAll('.titulo')].map((x) => x.textContent);
 true`;
 
-async function ventana(nombre) {
+async function ventana(nombre, direccion = BASE) {
   const s = session.fromPartition(`persist:${nombre}-${Date.now()}`);
   const win = new BrowserWindow({ show: false, webPreferences: { session: s } });
   win.webContents.on('console-message', (e) => { if (e.level === 'error' || e.level === 'warning') console.log(`[${nombre}] ${e.message}`); });
-  await win.loadURL(BASE);
+  await win.loadURL(direccion);
   await hasta(win, `document.querySelector('.cabecera') !== null`, `${nombre} abre la aplicación`);
   await win.webContents.executeJavaScript(AYUDA);
   return win;
@@ -73,6 +74,14 @@ async function parar() {
   servidor.kill();
   await fin;
 }
+
+// Proxy delante, como tailscale serve: si Tsundoku está parado, responde 502.
+const PUERTO_PROXY = Number(PUERTO) + 1;
+const proxy = createServer((pet, res) => {
+  const ida = request({ host: '127.0.0.1', port: PUERTO, path: pet.url, method: pet.method, headers: pet.headers }, (r) => { res.writeHead(r.statusCode, r.headers); r.pipe(res); });
+  ida.on('error', () => { res.writeHead(502, { 'Content-Type': 'text/plain' }); res.end('Bad Gateway'); });
+  pet.pipe(ida);
+});
 
 const catalogoServidor = async () => (await fetch(`${BASE}/api/catalogo`)).json();
 
@@ -177,7 +186,22 @@ async function principal() {
   if (borrar) throw new Error('no debería poder borrarse una biblioteca con libros');
   ok('no se ofrece borrar una biblioteca con libros');
 
-  // 9. Sin conexión, una foto con código de barras: el ISBN se lee en el dispositivo y se guarda.
+  // 9. A través de un proxy que da 502 con Tsundoku parado, la aplicación también se abre desde la caché.
+  await new Promise((r) => proxy.listen(PUERTO_PROXY, '127.0.0.1', r));
+  const tablet = await ventana('tablet', `http://localhost:${PUERTO_PROXY}`);
+  await tablet.reload();
+  await hasta(tablet, `navigator.serviceWorker.controller !== null`, 'service worker activo tras el proxy');
+  await parar();
+  if ((await fetch(`http://localhost:${PUERTO_PROXY}/`)).status !== 502) throw new Error('el proxy debería dar 502');
+  await tablet.reload();
+  await hasta(tablet, `document.querySelector('.cabecera') !== null && document.querySelector('.franja')?.textContent.includes('Sin conexión')`, 'abre con el proxy dando 502');
+  await tablet.webContents.executeJavaScript(AYUDA);
+  await ir(tablet, '#/libros');
+  await hasta(tablet, `__titulos().includes('Rayuela')`, 'el catálogo está detrás del 502');
+  ok('con un proxy que responde 502 (tailscale serve) la aplicación se abre igual y avisa de que no hay conexión');
+  await arrancar();
+
+  // 10. Sin conexión, una foto con código de barras: el ISBN se lee en el dispositivo y se guarda.
   // La precarga del lector de códigos empieza 3 s después de abrir la página.
   await espera(4000);
   await parar();
@@ -202,5 +226,7 @@ async function principal() {
   ok('al volver la conexión se ofrece buscar sus datos');
 }
 
-const acabar = async (codigo) => { servidor?.kill(); await rm(DATOS, { recursive: true, force: true }); app.exit(codigo); };
+const acabar = async (codigo) => { servidor?.kill(); proxy.close(); await rm(DATOS, { recursive: true, force: true }); app.exit(codigo); };
+// Que nunca se quede colgada esperando.
+setTimeout(() => { console.error('✖ La prueba no ha acabado en 4 minutos'); acabar(1); }, 240_000).unref();
 app.whenReady().then(principal).then(() => { console.log(`\n${pasos.length} pasos correctos`); acabar(0); }, (e) => { console.error(`✖ ${e.message}`); acabar(1); });
