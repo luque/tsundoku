@@ -31,8 +31,21 @@ Todo se guarda en `~/Tsundoku`:
 | `digitales/` | PDF, EPUB, etc. La carpeta se cambia en Ajustes. |
 | `portadas/` | Las imágenes de portada. |
 | `config.json` | Claves y ajustes. No lo compartas. |
+| `.sync/` | El estado de la sincronización con los dispositivos. No lo edites ni lo borres. |
 
-Cierra Excel sin guardar si has hecho cambios en la aplicación mientras lo tenías abierto: al guardar, Excel pisaría el fichero entero.
+Puedes tener el CSV abierto en Excel mientras usas la aplicación. Al guardar, solo cuenta lo que hayas cambiado tú en Excel: lo que
+llegue mientras tanto desde la aplicación o desde otros dispositivos se conserva.
+
+## Sin conexión
+
+Cada dispositivo guarda una copia completa del catálogo y funciona igual sin conexión: puedes consultar, añadir, editar, mover y
+borrar libros y bibliotecas. Al volver la conexión, los cambios se envían al servidor y llegan los de los demás dispositivos. Si
+dos dispositivos cambian el mismo libro, se conservan los cambios de los dos, campo a campo; si cambian el mismo campo, gana el
+último.
+
+Sin conexión no se pueden leer cubiertas ni estanterías, ni buscar datos o portadas. Las fotos y los ISBN se guardan en el
+dispositivo y, al volver la conexión, en «Añadir» aparece un botón para procesarlos. El código de barras sí se lee sin conexión,
+en el propio dispositivo. El diseño completo está en [`docs/diseno-sync.md`](docs/diseno-sync.md).
 
 ## Añadir libros
 
@@ -56,7 +69,8 @@ hacerle una foto o pegar la dirección de una imagen. En Ajustes se completan lo
 2. Abre en el móvil la dirección que aparece en Ajustes. La cámara funciona directamente.
 3. En la Samsung TV, abre esa misma dirección con su navegador.
 
-Para instalarla en el móvil como aplicación y consultar el catálogo sin conexión hace falta HTTPS. Lo más sencillo es
+Para instalarla en el móvil como aplicación y abrirla sin conexión hace falta HTTPS (con HTTP, la copia local solo funciona mientras
+la página siga abierta). Lo más sencillo es
 [Tailscale](https://tailscale.com/kb/1312/serve) (`tailscale serve 4321`), que además permite usarla fuera de casa.
 
 ## Servidor siempre encendido (Docker)
@@ -85,7 +99,8 @@ Tras cambiar en Ajustes el acceso desde la red: `docker compose restart`. Para a
 Para que la aplicación de escritorio use ese servidor, añade a `~/Tsundoku/config.json`:
 `"servidorRemoto": "http://usuario:contraseña@nas:4321"`.
 
-Un solo servidor debe ser el dueño del CSV. No lo sincronices entre varios equipos con Tsundoku abierto en cada uno.
+Un solo servidor debe ser el dueño del CSV: los demás equipos usan la aplicación (que ya se sincroniza sola), no otra copia de la
+carpeta `~/Tsundoku` sincronizada con Dropbox o similar.
 
 ## Variables de entorno
 

@@ -18,7 +18,7 @@ interface Props {
 }
 
 export function Formulario({ inicial, id, textoGuardar, guardar, acciones }: Props) {
-  const { libros, intentar, avisar } = useCatalogo();
+  const { libros, bibliotecas, intentar, avisar } = useCatalogo();
   const [d, setD] = useState(inicial);
   // Las listas se editan como texto: partirlas a cada tecla impediría escribir el «;».
   const [autores, setAutores] = useState(inicial.autores.join('; '));
@@ -99,7 +99,7 @@ export function Formulario({ inicial, id, textoGuardar, guardar, acciones }: Pro
             <button type="button" className="suave" onClick={() => setFichas(null)}>Ninguna de estas</button>
           </div>
         )}
-        {repetido && <p className="ancho nota">Ya tienes este libro{repetido.biblioteca ? ` en ${repetido.biblioteca}` : ''}: <a href={`#/libro/${repetido.id}`}>{repetido.titulo}</a>. Si es otro ejemplar, guárdalo igualmente.</p>}
+        {repetido && <p className="ancho nota">Ya tienes este libro{repetido.biblioteca ? ` en ${bibliotecas.find((b) => b.id === repetido.biblioteca)?.nombre ?? ''}` : ''}: <a href={`#/libro/${repetido.id}`}>{repetido.titulo}</a>. Si es otro ejemplar, guárdalo igualmente.</p>}
 
         <Campo etiqueta="Editorial"><input {...texto('editorial')} /></Campo>
         <Campo etiqueta="Año"><input inputMode="numeric" {...texto('anio')} /></Campo>

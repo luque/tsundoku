@@ -6,13 +6,12 @@ import { Formulario } from './Formulario.tsx';
 import { enlaceArchivo, tipoArchivo } from './piezas.tsx';
 
 export function FichaLibro({ libro }: { libro: Libro }) {
-  const { intentar, recargar, avisar } = useCatalogo();
+  const { intentar, avisar } = useCatalogo();
   const [confirmar, setConfirmar] = useState(false);
   const volver = () => { location.hash = '#/libros'; };
   const borrar = () => intentar(async () => {
     await api.borrar(libro.id);
     volver();
-    await recargar();
     avisar('Libro borrado');
   });
   return (
@@ -22,7 +21,7 @@ export function FichaLibro({ libro }: { libro: Libro }) {
         {libro.archivo && <a className="boton" href={enlaceArchivo(libro)} target="_blank" rel="noreferrer">Abrir {tipoArchivo(libro)}</a>}
       </div>
       <Formulario inicial={libro} id={libro.id} textoGuardar="Guardar cambios"
-        guardar={async (d) => { await api.editar(libro.id, d); await recargar(); avisar('Cambios guardados'); volver(); }}
+        guardar={async (d) => { await api.editar(libro.id, d); avisar('Cambios guardados'); volver(); }}
         acciones={confirmar
           ? <><button type="button" className="peligro" onClick={borrar}>Sí, borrar del catálogo</button><button type="button" className="suave" onClick={() => setConfirmar(false)}>No borrar</button></>
           : <button type="button" className="suave" onClick={() => setConfirmar(true)}>Borrar libro</button>} />

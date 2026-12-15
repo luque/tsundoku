@@ -24,7 +24,7 @@ export function Cubierta({ libro }: { libro: Pick<Libro, 'titulo' | 'autores' | 
 
 export function Sitio({ libro }: { libro: Libro }) {
   const { bibliotecas } = useCatalogo();
-  const b = bibliotecas.find((x) => x.nombre === libro.biblioteca);
+  const b = bibliotecas.find((x) => x.id === libro.biblioteca);
   return (
     <span className="sitio">
       {b && <span className="placa" style={{ '--color': b.color } as CSSProperties}>{b.nombre}</span>}
@@ -43,21 +43,20 @@ export function Campo({ etiqueta, ayuda, children, ancho }: { etiqueta: string; 
 
 /** Desplegable de bibliotecas que permite crear una sin salir de donde estás. */
 export function SelectorBiblioteca({ valor, alCambiar }: { valor: string; alCambiar: (b: string) => void }) {
-  const { bibliotecas, intentar, recargar } = useCatalogo();
+  const { bibliotecas, intentar } = useCatalogo();
   const [nueva, setNueva] = useState<string | null>(null);
   if (nueva === null) {
     return (
       <select value={valor} onChange={(e) => (e.target.value === '+' ? setNueva('') : alCambiar(e.target.value))}>
         <option value="">Sin colocar</option>
-        {bibliotecas.map((b) => <option key={b.nombre}>{b.nombre}</option>)}
+        {bibliotecas.map((b) => <option key={b.id} value={b.id}>{b.nombre}</option>)}
         <option value="+">Nueva biblioteca…</option>
       </select>
     );
   }
   const crear = () => intentar(async () => {
     const b = await api.altaBiblioteca({ nombre: nueva, descripcion: '' });
-    await recargar();
-    alCambiar(b.nombre);
+    alCambiar(b.id);
     setNueva(null);
   });
   return (

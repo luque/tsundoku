@@ -27,19 +27,20 @@ const textos: Record<keyof typeof CAMPOS, (l: Libro) => string> = {
 const cotejo = new Intl.Collator('es', { numeric: true, sensitivity: 'base' });
 /** Último nombre del autor. Es una aproximación: «García Márquez» ordena por «Márquez». */
 const apellido = (l: Libro) => { const a = l.autores[0] ?? '￿'; return a.includes(',') ? a : a.split(' ').pop()!; };
-const comparar: Record<keyof typeof ORDENES, (a: Libro, b: Libro) => number> = {
+/** `nombre` da el nombre de una biblioteca a partir de su ID. */
+const comparar: Record<keyof typeof ORDENES, (a: Libro, b: Libro, nombre: (id: string) => string) => number> = {
   titulo: (a, b) => cotejo.compare(a.titulo, b.titulo),
   autor: (a, b) => cotejo.compare(apellido(a), apellido(b)) || cotejo.compare(a.titulo, b.titulo),
   anio: (a, b) => cotejo.compare(b.anio, a.anio) || cotejo.compare(a.titulo, b.titulo),
   reciente: (a, b) => b.fechaAlta.localeCompare(a.fechaAlta),
-  ubicacion: (a, b) => cotejo.compare(a.biblioteca, b.biblioteca) || cotejo.compare(a.ubicacion, b.ubicacion) || cotejo.compare(a.titulo, b.titulo),
+  ubicacion: (a, b, nombre) => cotejo.compare(nombre(a.biblioteca), nombre(b.biblioteca)) || cotejo.compare(a.ubicacion, b.ubicacion) || cotejo.compare(a.titulo, b.titulo),
 };
 
 const distintos = (v: string[]) => [...new Set(v.filter(Boolean))].sort(cotejo.compare);
 const PAGINA = 80;
 
 export function Libros({ filtros, setFiltros }: { filtros: Filtros; setFiltros: (f: Filtros) => void }) {
-  const { libros, bibliotecas, intentar, recargar, avisar, completando } = useCatalogo();
+  const { libros, bibliotecas, intentar, avisar, completando } = useCatalogo();
   const [masFiltros, setMasFiltros] = useState(Boolean(filtros.idioma || filtros.tema || filtros.desde || filtros.hasta || filtros.revisar));
   const [marcados, setMarcados] = useState<Set<string> | null>(null);
   const [destino, setDestino] = useState({ biblioteca: '', ubicacion: '' });
@@ -48,6 +49,8 @@ export function Libros({ filtros, setFiltros }: { filtros: Filtros; setFiltros: 
   const poner = (f: Partial<Filtros>) => { setFiltros({ ...filtros, ...f }); setVisibles(PAGINA); };
   const f = useDeferredValue(filtros);
 
+  const nombres = useMemo(() => new Map(bibliotecas.map((b) => [b.id, b.nombre])), [bibliotecas]);
+  const nombre = (id: string) => nombres.get(id) ?? '';
   const indice = useMemo(() => new Map(libros.map((l) => [l.id, plano(textos[f.campo](l))])), [libros, f.campo]);
 
   // Todo menos la biblioteca: así cada placa dice cuántos resultados hay en ella.
@@ -59,8 +62,8 @@ export function Libros({ filtros, setFiltros }: { filtros: Filtros; setFiltros: 
         && (!f.formato || (f.formato === 'digital' ? l.formato !== 'Físico' : l.formato !== 'Digital'))
         && (!f.revisar || l.revisar !== '') && (!f.idioma || l.idioma === f.idioma) && (!f.tema || l.temas.includes(f.tema))
         && (!f.desde || (l.anio && Number(l.anio) >= Number(f.desde))) && (!f.hasta || (l.anio && Number(l.anio) <= Number(f.hasta)));
-    }).reverse().sort(comparar[f.orden]);
-  }, [libros, indice, f]);
+    }).reverse().sort((a, b) => comparar[f.orden](a, b, (id) => nombres.get(id) ?? ''));
+  }, [libros, indice, f, nombres]);
 
   const sinColocar = (l: Libro) => !l.biblioteca && l.formato !== 'Digital';
   const lista = !f.biblioteca ? encontrados
@@ -91,9 +94,8 @@ export function Libros({ filtros, setFiltros }: { filtros: Filtros; setFiltros: 
   const mover = () => intentar(async () => {
     const n = marcados!.size;
     await api.mover([...marcados!], destino.biblioteca, destino.ubicacion);
-    await recargar();
     setMarcados(null);
-    avisar(`${n === 1 ? '1 libro movido' : `${n} libros movidos`} a ${destino.biblioteca || '«Sin colocar»'}`);
+    avisar(`${n === 1 ? '1 libro movido' : `${n} libros movidos`} a ${nombre(destino.biblioteca) || '«Sin colocar»'}`);
   });
   const placa = (valor: string, nombre: string, n: number, color?: string) => (
     <button key={valor} className="placa grande" aria-pressed={filtros.biblioteca === valor} style={{ '--color': color ?? 'var(--tinta-2)' } as CSSProperties}
@@ -111,7 +113,7 @@ export function Libros({ filtros, setFiltros }: { filtros: Filtros; setFiltros: 
 
       <div className="placas" role="group" aria-label="Biblioteca">
         {placa('', 'Todas', encontrados.length)}
-        {bibliotecas.map((b) => placa(b.nombre, b.nombre, cuenta.get(b.nombre) ?? 0, b.color))}
+        {bibliotecas.map((b) => placa(b.id, b.nombre, cuenta.get(b.id) ?? 0, b.color))}
         {(nSinColocar > 0 || filtros.biblioteca === SIN_COLOCAR) && placa(SIN_COLOCAR, 'Sin colocar', nSinColocar)}
       </div>
 
@@ -169,7 +171,7 @@ export function Libros({ filtros, setFiltros }: { filtros: Filtros; setFiltros: 
         ? <Estanteria libros={lista.slice(0, visibles)} bibliotecas={bibliotecas} biblioteca={filtros.biblioteca} marcados={marcados} marcar={marcar} />
         : <ul className={filtros.vista}>
         {lista.slice(0, visibles).map((l) => {
-          const color = bibliotecas.find((b) => b.nombre === l.biblioteca)?.color ?? 'var(--linea)';
+          const color = bibliotecas.find((b) => b.id === l.biblioteca)?.color ?? 'var(--linea)';
           const interior = (
             <>
               <Cubierta libro={l} />

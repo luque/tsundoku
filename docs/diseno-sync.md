@@ -1,6 +1,6 @@
 # Diseño: sincronización local-first (`/api/sync`)
 
-Estado: **propuesta** · Versión de partida: `v0.1.0`
+Estado: **implementado** · Versión de partida: `v0.1.0`
 
 ## 1. Contexto
 
@@ -100,7 +100,7 @@ disco.
 ```
 ~/Tsundoku/.sync/
   estado.json       { nodo, hlc, secuencia, registros: { "<tipo>:<id>": { campos: { campo: { v, t, n } } } } }
-  escritos/         últimas 20 versiones de libros.csv que escribió el servidor (§7.2)
+  escritos/         últimas 20 versiones de los CSV que escribió el servidor, como JSON con el texto de cada uno (§7.2)
 ```
 
 - **`n`** es el número de secuencia del servidor en el que esa celda cambió por última vez. `secuencia` aumenta en 1 con
@@ -134,18 +134,21 @@ disco.
 
 ```json
 {
+  "servidor": "k3v9q0aa",
   "cursor": 1840,
   "hayMas": false,
   "cambios": [ { "tipo": "libro", "id": "…", "campo": "portada", "v": "portadas/ab12….jpg", "t": "…-servidor" } ],
-  "rechazados": [ { "tipo": "libro", "id": "…", "campo": "titulo", "motivo": "El título es obligatorio." } ],
+  "rechazados": [ { "tipo": "libro", "id": "…", "campo": "titulo", "motivo": "El título es obligatorio.", "actual": { "v": "Rayuela", "t": "…" } } ],
   "completar": { "pendientes": 3, "completados": 12 }
 }
 ```
 
 - **`cambios`** contiene todas las celdas con `n > cursor`, también las que acaba de mandar el propio cliente cuando
   ganaron (sirve de confirmación). Como mucho 5000 por respuesta. Si `hayMas`, el cliente repite con el cursor nuevo.
-- **`rechazados`** son los cambios que no pasan la validación por campo (§8.1). No se aplican, y en `cambios` llega el
-  valor vigente para que el cliente deshaga el suyo.
+- **`servidor`** es el nodo del servidor. Si un cliente ve uno distinto del que tenía (estado borrado o restaurado de una
+  copia), tira su réplica, conserva sus pendientes y vuelve a pedir todo con `cursor: 0`.
+- **`rechazados`** son los cambios que no pasan la validación por campo (§8.1). No se aplican. `actual` es la celda vigente
+  (o `null`), y el cliente la pone en lugar de la suya.
 - **`completar`** sustituye a `GET /api/completar`.
 
 ### Algoritmo en el servidor
@@ -252,7 +255,12 @@ Equivalencias:
 - Si hay varias pestañas, solo una sincroniza (Web Locks API), y las demás se enteran por `BroadcastChannel`.
 - Envía hasta 2000 pendientes. Con la respuesta `200`, los borra, aplica `cambios`, deshace los `rechazados` y avisa de
   ellos, y guarda el cursor.
-- Muestra el estado en la interfaz: «sin conexión · 3 cambios por enviar» sustituye al aviso actual de `X-Sin-Conexion`.
+- Muestra el estado en la interfaz con una franja de «Sin conexión» que dice si hay cambios guardados por enviar. No da un
+  número: los pendientes son cambios de campo, y «17 cambios» por un solo libro confundiría.
+- El cliente aplica lo que llega del servidor **reemplazando** su celda, salvo en las celdas con un cambio local aún sin enviar,
+  donde usa LWW. Así, si el servidor vuelve a sellar una marca adelantada (§4), el cliente adopta la marca nueva.
+- Cada pestaña es un nodo distinto (ID del dispositivo + 3 caracteres al azar), para que dos pestañas nunca generen la misma
+  marca.
 
 ### 9.4 Lo que sigue necesitando red
 
@@ -271,11 +279,11 @@ conexión:
 1. **Primer arranque del servidor nuevo:** si no existe `.sync/estado.json`, se importan los CSV. Cada celda se sella con
    el reloj del servidor, las bibliotecas reciben un ID (que se escribe en `bibliotecas.csv`) y los libros pasan a
    apuntar a él.
-2. **Clientes antiguos** (una PWA ya cacheada, o un Electron con `servidorRemoto`): los endpoints actuales (`/api/catalogo`,
-   `/api/libros`…) se mantienen durante una versión. Se implementan sobre el estado nuevo, generando cambios con el nodo
-   del servidor.
-3. **Electron** usa la misma réplica web. Si hay `servidorRemoto`, ya no arranca un servidor local solo para hacer de
-   intermediario.
+2. **Clientes antiguos:** al final no se han mantenido los endpoints de escritura (`/api/libros`, `/api/bibliotecas`…). La
+   página se sirve desde el servidor y el service worker busca primero en la red, así que un cliente antiguo se actualiza al
+   abrirlo con conexión, y sin conexión tampoco podía escribir. Se conserva `GET /api/catalogo` para consultas y depuración.
+3. **Electron** carga la página del servidor (el propio o el remoto) y usa la misma réplica web. Para abrirla sin conexión
+   con un `servidorRemoto`, este tiene que ser HTTPS (Tailscale), igual que en un navegador.
 
 ## 11. Pruebas
 

@@ -1,16 +1,21 @@
 import type {
-  Ajustes, ArchivoDigital, Biblioteca, Candidato, Catalogo, DatosLibro, EstadoCompletar, Libro, OpcionPortada, Reconocimiento,
+  Ajustes, ArchivoDigital, Biblioteca, Candidato, DatosLibro, EstadoCompletar, Libro, OpcionPortada, Reconocimiento,
 } from '../../compartido/tipos.ts';
+import { datos } from './datos.ts';
+
+/** No se ha podido hablar con el servidor: lo que se pedía puede esperar a que vuelva la conexión. */
+export class ErrorConexion extends Error {}
 
 async function pedir(ruta: string, opciones?: RequestInit): Promise<Response> {
   let r: Response;
   try {
     r = await fetch(`/api${ruta}`, opciones);
   } catch {
-    throw new Error('No hay conexión con Tsundoku. Comprueba que el servidor está encendido.');
+    throw new ErrorConexion('No hay conexión con Tsundoku. Comprueba que el servidor está encendido.');
   }
   if (!r.ok) {
     const error = await r.json().then((d) => d.error, () => null);
+    if (r.status >= 500 && !error) throw new ErrorConexion('No hay conexión con Tsundoku. Comprueba que el servidor está encendido.');
     throw new Error(error ?? `El servidor ha respondido con un error (${r.status}).`);
   }
   return r;
@@ -19,24 +24,27 @@ async function pedir(ruta: string, opciones?: RequestInit): Promise<Response> {
 const leer = <T,>(ruta: string) => pedir(ruta).then((r) => r.json() as Promise<T>);
 const enviar = (metodo: string, ruta: string, datos?: unknown) =>
   pedir(ruta, { method: metodo, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(datos ?? {}) });
-const id = encodeURIComponent;
 
 export const api = {
-  catalogo: async (): Promise<{ catalogo: Catalogo; sinConexion: boolean }> => {
-    const r = await pedir('/catalogo');
-    return { catalogo: await r.json(), sinConexion: r.headers.has('X-Sin-Conexion') };
-  },
-  alta: (libros: DatosLibro[]): Promise<Libro[]> => enviar('POST', '/libros', libros).then((r) => r.json()),
-  editar: (libro: string, datos: DatosLibro) => enviar('PUT', `/libros/${id(libro)}`, datos),
-  borrar: (libro: string) => enviar('DELETE', `/libros/${id(libro)}`),
-  mover: (ids: string[], biblioteca: string, ubicacion: string) => enviar('POST', '/libros/mover', { ids, biblioteca, ubicacion }),
-  altaBiblioteca: (b: { nombre: string; descripcion: string }): Promise<Biblioteca> => enviar('POST', '/bibliotecas', b).then((r) => r.json()),
-  editarBiblioteca: (nombre: string, b: Biblioteca) => enviar('PUT', `/bibliotecas/${id(nombre)}`, b),
-  borrarBiblioteca: (nombre: string) => enviar('DELETE', `/bibliotecas/${id(nombre)}`),
-  porIsbn: (isbn: string) => leer<Candidato[]>(`/metadatos?isbn=${id(isbn)}`),
+  // El catálogo se cambia en la réplica local y se sincroniza solo: funciona sin conexión.
+  alta: (libros: DatosLibro[]): Promise<Libro[]> => datos.hacer((r) => { const x = r.alta(libros); return { resultado: x.libros, cambios: x.cambios }; }),
+  editar: (libro: string, d: DatosLibro) => datos.hacer((r) => { const x = r.editar(libro, d); return { resultado: x.libro, cambios: x.cambios }; }),
+  borrar: (libro: string) => datos.hacer((r) => ({ resultado: undefined, cambios: r.borrar(libro) })),
+  mover: (ids: string[], biblioteca: string, ubicacion: string) => datos.hacer((r) => ({ resultado: undefined, cambios: r.mover(ids, biblioteca, ubicacion) })),
+  altaBiblioteca: (b: { nombre: string; descripcion: string }): Promise<Biblioteca> =>
+    datos.hacer((r) => { const x = r.altaBiblioteca(b); return { resultado: x.biblioteca, cambios: x.cambios }; }),
+  editarBiblioteca: (id: string, b: Biblioteca) =>
+    datos.hacer((r) => { const x = r.editarBiblioteca(id, b); return { resultado: x.biblioteca, cambios: x.cambios }; }),
+  borrarBiblioteca: (id: string) => datos.hacer((r) => ({ resultado: undefined, cambios: r.borrarBiblioteca(id) })),
+
+  // Lo que sigue necesita el servidor.
+  porIsbn: (isbn: string) => leer<Candidato[]>(`/metadatos?isbn=${encodeURIComponent(isbn)}`),
   ediciones: (l: DatosLibro): Promise<(Candidato & { detalle: string })[]> => enviar('POST', '/ediciones', l).then((r) => r.json()),
-  estadoCompletar: () => leer<EstadoCompletar>('/completar'),
-  completar: (): Promise<EstadoCompletar> => enviar('POST', '/completar').then((r) => r.json()),
+  completar: async (): Promise<EstadoCompletar> => {
+    // Primero se envían los cambios pendientes, para que el servidor complete también esos libros.
+    await datos.sincronizar();
+    return enviar('POST', '/completar').then((r) => r.json());
+  },
   reconocer: (modo: 'libro' | 'estanteria', foto: Blob): Promise<Reconocimiento> =>
     pedir(`/reconocer/${modo}`, { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: foto }).then((r) => r.json()),
   portadas: {
@@ -47,7 +55,7 @@ export const api = {
   },
   digitales: () => leer<ArchivoDigital[]>('/digitales'),
   subirDigital: (f: File): Promise<{ ruta: string }> =>
-    pedir(`/digitales/${id(f.name)}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: f }).then((r) => r.json()),
+    pedir(`/digitales/${encodeURIComponent(f.name)}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: f }).then((r) => r.json()),
   ajustes: () => leer<Ajustes>('/ajustes'),
   guardarAjustes: (d: object): Promise<Ajustes> => enviar('PUT', '/ajustes', d).then((r) => r.json()),
 };
